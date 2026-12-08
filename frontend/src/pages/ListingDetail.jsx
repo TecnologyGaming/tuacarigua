@@ -5,6 +5,7 @@ import { MapPin, MessageCircle, ChevronLeft, ChevronRight, Share2, ArrowLeft } f
 import { toast } from "sonner";
 import { api, formatPrice, imgUrl, typeLabel, whatsappLink, CATEGORIES } from "@/lib/api";
 import { useConfig } from "@/hooks/useConfig";
+import { useSeo } from "@/hooks/useSeo";
 import { Badges, Specs } from "@/components/ListingCard";
 
 const Gallery = ({ l }) => {
@@ -69,6 +70,11 @@ const ContactCard = ({ l }) => {
 export default function ListingDetail() {
   const { id } = useParams();
   const { data: l, isLoading, isError } = useQuery({ queryKey: ["listing", id], queryFn: async () => (await api.get(`/listings/${id}`)).data });
+  useSeo(l ? {
+    title: `${l.title} en ${l.zone}, Acarigua - ${formatPrice(l.price, l.currency)}`,
+    description: `${typeLabel(l.type)} en venta en ${l.zone}, Acarigua. ${(l.description || "").slice(0, 120)} Consulta por WhatsApp.`,
+    image: imgUrl(l.images?.[0]),
+  } : {});
   if (isLoading) return <div className="max-w-7xl mx-auto px-4 py-20"><div className="aspect-[16/10] rounded-2xl bg-slate-200 animate-pulse" /></div>;
   if (isError) return <div data-testid="detail-not-found" className="text-center py-32 text-slate-500">Anuncio no encontrado. <Link to="/" className="text-[#FF6A00] font-semibold">Volver al inicio</Link></div>;
   return (

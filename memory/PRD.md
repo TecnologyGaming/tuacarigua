@@ -23,6 +23,7 @@ Portal web marketplace para la marca TUACARIGUA.COM (logo adjunto): venta de inm
 
 ## 2026-12
 - Migrada la base de datos de MongoDB a Firebase Firestore (9 anuncios, admin y registros de fotos copiados). Filtros/orden en Python.
+- SEO: favicon/íconos desde el logo, meta description/keywords/OG/JSON-LD (RealEstateAgent), robots.txt, sitemap.xml estático + /api/sitemap.xml dinámico (SITE_URL), títulos por página, bloque de texto local en Home.
 
 ## Backlog
 - P1: tasa de cambio USD/Bs para mostrar equivalente; contador de visitas

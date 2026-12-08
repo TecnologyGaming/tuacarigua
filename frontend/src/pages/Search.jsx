@@ -6,6 +6,7 @@ import { Filters } from "@/components/Filters";
 import { ListingGrid } from "@/components/ListingCard";
 import { useListings } from "@/hooks/useConfig";
 import { CATEGORIES } from "@/lib/api";
+import { useSeo } from "@/hooks/useSeo";
 
 export default function Search() {
   const [sp, setSp] = useSearchParams();
@@ -17,6 +18,10 @@ export default function Search() {
   const params = { ...f, sort: f.sort || "recent", hide_sold: f.hide_sold === "1", limit: 200 };
   const { data, isLoading, isError } = useListings(params);
   const title = CATEGORIES.find((c) => c.value === f.category)?.label || "Todas las publicaciones";
+  useSeo({
+    title: `${title} en venta en Acarigua y Araure`,
+    description: `${title} en venta en Acarigua, Araure y Portuguesa. Fotos, precios en $ y Bs, y contacto directo por WhatsApp en TUACARIGUA.COM.`,
+  });
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 md:py-14">

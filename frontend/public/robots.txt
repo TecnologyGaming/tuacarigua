@@ -1,0 +1,6 @@
+User-agent: *
+Allow: /
+Disallow: /admin
+
+Sitemap: https://tuacarigua.com/sitemap.xml
+Sitemap: https://tuacarigua.com/api/sitemap.xml

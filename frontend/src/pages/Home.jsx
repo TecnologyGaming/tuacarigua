@@ -83,6 +83,22 @@ export default function Home() {
       <Section testid="recent-section" eyebrow="Lo más nuevo" title="Publicaciones recientes" to="/buscar">
         <ListingGrid items={recent.data} loading={recent.isLoading} />
       </Section>
+      <section data-testid="seo-section" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-20">
+        <div className="rounded-3xl bg-white border border-slate-200 p-8 md:p-12 grid gap-8 md:grid-cols-3">
+          <div>
+            <h2 className="text-xl font-extrabold text-[#0B2A5B]">Casas y apartamentos en venta en Acarigua</h2>
+            <p className="mt-3 text-sm leading-relaxed text-slate-600">Encuentra casas, quintas, apartamentos y townhouses en Acarigua, Araure, Payara y toda Portuguesa, con fotos reales y precio en dólares o bolívares.</p>
+          </div>
+          <div>
+            <h2 className="text-xl font-extrabold text-[#0B2A5B]">Terrenos, locales y galpones</h2>
+            <p className="mt-3 text-sm leading-relaxed text-slate-600">Terrenos para construir, locales comerciales, galpones y fincas en Acarigua y Araure para invertir o hacer crecer tu negocio.</p>
+          </div>
+          <div>
+            <h2 className="text-xl font-extrabold text-[#0B2A5B]">Carros y motos usados en Acarigua</h2>
+            <p className="mt-3 text-sm leading-relaxed text-slate-600">Compra carros, camionetas y motos en Portuguesa. Pregunta por cualquier anuncio y te respondemos directo por WhatsApp.</p>
+          </div>
+        </div>
+      </section>
     </>
   );
 }

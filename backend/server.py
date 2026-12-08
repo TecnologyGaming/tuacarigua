@@ -211,6 +211,15 @@ async def zones():
     return sorted({d.get("zone") for d in await all_listings() if d.get("zone")})
 
 
+@api.get("/sitemap.xml")
+async def sitemap():
+    base = os.environ["SITE_URL"].rstrip("/")
+    urls = "".join(f"<url><loc>{base}/anuncio/{d['id']}</loc><lastmod>{d.get('created_at', '')[:10]}</lastmod></url>"
+                   for d in await all_listings() if not d.get("sold"))
+    xml = f'<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">{urls}</urlset>'
+    return Response(content=xml, media_type="application/xml")
+
+
 @api.get("/files/{path:path}")
 async def serve_file(path: str):
     snaps = [s async for s in FILES.where(filter=FieldFilter("storage_path", "==", path)).limit(1).stream()]
