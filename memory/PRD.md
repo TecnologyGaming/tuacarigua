@@ -10,7 +10,7 @@ Portal web marketplace para la marca TUACARIGUA.COM (logo adjunto): venta de inm
 - Extras: buscador/filtros (precio, zona, tipo), destacados en portada, marcar como VENDIDO
 
 ## Architecture
-- FastAPI + MongoDB (listings, users, files, login_attempts); JWT Bearer admin auth (bcrypt, lockout 5 intentos/15 min por email)
+- FastAPI + Firebase Cloud Firestore (proyecto 'tuacarigua'; colecciones listings, users [id=email], files, login_attempts [id=email], meta); credencial en FIREBASE_CREDENTIALS_B64; JWT Bearer admin auth (bcrypt, lockout 5 intentos/15 min por email)
 - Emergent Object Storage para fotos, servidas por /api/files/{path}
 - React (react-query, shadcn). Rutas: /, /buscar, /anuncio/:id, /admin (login), /admin/panel
 
@@ -20,6 +20,9 @@ Portal web marketplace para la marca TUACARIGUA.COM (logo adjunto): venta de inm
 - Detalle: galería, specs, WhatsApp con mensaje + link del anuncio, copiar enlace, aviso VENDIDO
 - Admin: login, estadísticas, CRUD con subida múltiple de fotos/portada, toggles destacado/vendido, pestañas, búsqueda
 - 9 anuncios de ejemplo (marcados "(Ejemplo)")
+
+## 2026-12
+- Migrada la base de datos de MongoDB a Firebase Firestore (9 anuncios, admin y registros de fotos copiados). Filtros/orden en Python.
 
 ## Backlog
 - P1: tasa de cambio USD/Bs para mostrar equivalente; contador de visitas

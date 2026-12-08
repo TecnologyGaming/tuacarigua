@@ -7,9 +7,7 @@ load_dotenv(ROOT_DIR / '.env')
 import asyncio
 import os
 import logging
-import re
 import uuid
-from contextlib import suppress
 from datetime import datetime, timezone, timedelta
 from typing import List, Optional, Literal
 
@@ -18,37 +16,31 @@ import jwt
 import requests
 from fastapi import FastAPI, APIRouter, Query, HTTPException, Request, Depends, UploadFile, File, Response
 from starlette.middleware.cors import CORSMiddleware
-from motor.motor_asyncio import AsyncIOMotorClient
-from pymongo import ASCENDING, DESCENDING, IndexModel
+import base64
+import json
+import firebase_admin
+from firebase_admin import credentials, firestore_async
+from google.cloud.firestore_v1.base_query import FieldFilter
 from pydantic import BaseModel, Field, ConfigDict
 
-client = AsyncIOMotorClient(os.environ['MONGO_URL'])
-db = client[os.environ['DB_NAME']]
+firebase_admin.initialize_app(credentials.Certificate(json.loads(base64.b64decode(os.environ["FIREBASE_CREDENTIALS_B64"]))))
+fdb = firestore_async.client()
+LISTINGS = fdb.collection("listings")
+USERS = fdb.collection("users")
+FILES = fdb.collection("files")
+ATTEMPTS = fdb.collection("login_attempts")
 
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
 logger = logging.getLogger(__name__)
 
-INDEXES: dict[str, list[IndexModel]] = {
-    "listings": [
-        IndexModel([("id", ASCENDING)], name="id", unique=True),
-        IndexModel([("created_at", DESCENDING)], name="created_desc"),
-        IndexModel([("category", ASCENDING), ("type", ASCENDING)], name="cat_type"),
-        IndexModel([("featured", ASCENDING)], name="featured"),
-        IndexModel([("zone", ASCENDING)], name="zone"),
-    ],
-    "users": [IndexModel([("email", ASCENDING)], name="email", unique=True)],
-    "login_attempts": [IndexModel([("identifier", ASCENDING)], name="identifier")],
-    "files": [IndexModel([("storage_path", ASCENDING)], name="storage_path")],
-}
+
+async def all_listings() -> list[dict]:
+    return [d.to_dict() async for d in LISTINGS.stream()]
 
 
-async def ensure_indexes() -> None:
-    for collection, models in INDEXES.items():
-        for model in models:
-            try:
-                await db[collection].create_indexes([model])
-            except Exception as exc:
-                logger.error("ensure_indexes(%s.%s): %s", collection, model.document["name"], exc)
+async def get_doc(ref) -> Optional[dict]:
+    snap = await ref.get()
+    return snap.to_dict() if snap.exists else None
 
 # ---------- Storage ----------
 STORAGE_BASE = (os.environ.get("INTEGRATION_PROXY_URL") or "").strip() or "https://integrations.emergentagent.com"
@@ -113,9 +105,10 @@ async def get_admin(request: Request) -> dict:
         raise HTTPException(401, "Sesión expirada")
     except jwt.InvalidTokenError:
         raise HTTPException(401, "Token inválido")
-    user = await db.users.find_one({"id": payload.get("sub")}, {"_id": 0, "password_hash": 0})
-    if not user or user.get("role") != "admin":
+    user = await get_doc(USERS.document(payload.get("email", "")))
+    if not user or user.get("id") != payload.get("sub") or user.get("role") != "admin":
         raise HTTPException(401, "No autorizado")
+    user.pop("password_hash", None)
     return user
 
 # ---------- Models ----------
@@ -179,29 +172,35 @@ async def list_listings(
     q: Optional[str] = None, featured: Optional[bool] = None, hide_sold: bool = False,
     sort: Literal["recent", "price_asc", "price_desc"] = "recent", limit: int = Query(60, ge=1, le=200),
 ):
-    f: dict = {}
-    if category: f["category"] = category
-    if type: f["type"] = type
-    if zone: f["zone"] = zone
-    if currency: f["currency"] = currency
-    if featured is not None: f["featured"] = featured
-    if hide_sold: f["sold"] = False
-    if min_price is not None or max_price is not None:
-        f["price"] = {}
-        if min_price is not None: f["price"]["$gte"] = min_price
-        if max_price is not None: f["price"]["$lte"] = max_price
-    if q:
-        q = re.escape(q)
-        f["$or"] = [{"title": {"$regex": q, "$options": "i"}}, {"description": {"$regex": q, "$options": "i"}},
-                    {"zone": {"$regex": q, "$options": "i"}}]
-    sort_spec = {"recent": [("sold", 1), ("created_at", -1)], "price_asc": [("currency", -1), ("price", 1)], "price_desc": [("currency", -1), ("price", -1)]}[sort]
-    docs = await db.listings.find(f, {"_id": 0}).sort(sort_spec).limit(limit).to_list(limit)
-    return [Listing(**d) for d in docs]
+    eq = {"category": category, "type": type, "zone": zone, "currency": currency, "featured": featured}
+    ql = q.lower() if q else None
+
+    def ok(d: dict) -> bool:
+        if any(v is not None and d.get(k) != v for k, v in eq.items()):
+            return False
+        if hide_sold and d.get("sold"):
+            return False
+        if min_price is not None and d.get("price", 0) < min_price:
+            return False
+        if max_price is not None and d.get("price", 0) > max_price:
+            return False
+        if ql and not any(ql in (d.get(k) or "").lower() for k in ("title", "description", "zone")):
+            return False
+        return True
+
+    docs = [d for d in await all_listings() if ok(d)]
+    if sort == "recent":
+        docs.sort(key=lambda d: d.get("created_at", ""), reverse=True)
+        docs.sort(key=lambda d: bool(d.get("sold")))
+    else:
+        docs.sort(key=lambda d: d.get("price", 0), reverse=(sort == "price_desc"))
+        docs.sort(key=lambda d: d.get("currency") != "USD")
+    return [Listing(**d) for d in docs[:limit]]
 
 
 @api.get("/listings/{listing_id}", response_model=Listing)
 async def get_listing(listing_id: str):
-    d = await db.listings.find_one({"id": listing_id}, {"_id": 0})
+    d = await get_doc(LISTINGS.document(listing_id))
     if not d:
         raise HTTPException(404, "Anuncio no encontrado")
     return Listing(**d)
@@ -209,13 +208,14 @@ async def get_listing(listing_id: str):
 
 @api.get("/zones", response_model=List[str])
 async def zones():
-    return sorted(z for z in await db.listings.distinct("zone") if z)
+    return sorted({d.get("zone") for d in await all_listings() if d.get("zone")})
 
 
 @api.get("/files/{path:path}")
 async def serve_file(path: str):
-    rec = await db.files.find_one({"storage_path": path, "is_deleted": False}, {"_id": 0})
-    if not rec:
+    snaps = [s async for s in FILES.where(filter=FieldFilter("storage_path", "==", path)).limit(1).stream()]
+    rec = snaps[0].to_dict() if snaps else None
+    if not rec or rec.get("is_deleted"):
         raise HTTPException(404, "Archivo no encontrado")
     try:
         data, ct = await asyncio.to_thread(get_object, path)
@@ -229,20 +229,20 @@ async def serve_file(path: str):
 @api.post("/auth/login")
 async def login(body: LoginIn, request: Request):
     email = body.email.strip().lower()
-    ident = email
-    att = await db.login_attempts.find_one({"identifier": ident})
+    att_ref = ATTEMPTS.document(email)
+    att = await get_doc(att_ref)
     now = datetime.now(timezone.utc)
     if att and att.get("count", 0) >= 5 and att.get("locked_until") and datetime.fromisoformat(att["locked_until"]) > now:
         raise HTTPException(429, "Demasiados intentos. Intenta en 15 minutos.")
-    user = await db.users.find_one({"email": email})
+    user = await get_doc(USERS.document(email))
     if not user or not verify_password(body.password, user["password_hash"]):
         count = (att.get("count", 0) if att else 0) + 1
         upd = {"count": count}
         if count >= 5:
             upd["locked_until"] = (now + timedelta(minutes=15)).isoformat()
-        await db.login_attempts.update_one({"identifier": ident}, {"$set": upd}, upsert=True)
+        await att_ref.set(upd, merge=True)
         raise HTTPException(401, "Correo o contraseña incorrectos")
-    await db.login_attempts.delete_many({"identifier": ident})
+    await att_ref.delete()
     token = create_access_token(user["id"], email)
     return {"token": token, "user": {"id": user["id"], "email": email, "name": user.get("name"), "role": user["role"]}}
 
@@ -254,48 +254,48 @@ async def me(admin: dict = Depends(get_admin)):
 # ---------- Admin routes ----------
 @api.get("/admin/stats")
 async def stats(_: dict = Depends(get_admin)):
-    total = await db.listings.count_documents({})
+    docs = await all_listings()
     return {
-        "total": total,
-        "sold": await db.listings.count_documents({"sold": True}),
-        "featured": await db.listings.count_documents({"featured": True}),
-        "inmuebles": await db.listings.count_documents({"category": "inmuebles"}),
-        "vehiculos": await db.listings.count_documents({"category": "vehiculos"}),
-        "otros": await db.listings.count_documents({"category": "otros"}),
+        "total": len(docs),
+        "sold": sum(1 for d in docs if d.get("sold")),
+        "featured": sum(1 for d in docs if d.get("featured")),
+        **{c: sum(1 for d in docs if d.get("category") == c) for c in ("inmuebles", "vehiculos", "otros")},
     }
 
 
 @api.post("/admin/listings", response_model=Listing)
 async def create_listing(body: ListingIn, _: dict = Depends(get_admin)):
     listing = Listing(**body.model_dump())
-    await db.listings.insert_one(listing.model_dump())
+    await LISTINGS.document(listing.id).set(listing.model_dump())
     return listing
 
 
 @api.put("/admin/listings/{listing_id}", response_model=Listing)
 async def update_listing(listing_id: str, body: ListingIn, _: dict = Depends(get_admin)):
-    res = await db.listings.update_one({"id": listing_id}, {"$set": body.model_dump()})
-    if res.matched_count == 0:
+    ref = LISTINGS.document(listing_id)
+    if not (await ref.get()).exists:
         raise HTTPException(404, "Anuncio no encontrado")
-    return Listing(**await db.listings.find_one({"id": listing_id}, {"_id": 0}))
+    await ref.update(body.model_dump())
+    return Listing(**await get_doc(ref))
 
 
 @api.patch("/admin/listings/{listing_id}", response_model=Listing)
 async def patch_listing(listing_id: str, body: ListingPatch, _: dict = Depends(get_admin)):
+    ref = LISTINGS.document(listing_id)
+    if not (await ref.get()).exists:
+        raise HTTPException(404, "Anuncio no encontrado")
     upd = body.model_dump(exclude_none=True)
     if upd:
-        await db.listings.update_one({"id": listing_id}, {"$set": upd})
-    d = await db.listings.find_one({"id": listing_id}, {"_id": 0})
-    if not d:
-        raise HTTPException(404, "Anuncio no encontrado")
-    return Listing(**d)
+        await ref.update(upd)
+    return Listing(**await get_doc(ref))
 
 
 @api.delete("/admin/listings/{listing_id}")
 async def delete_listing(listing_id: str, _: dict = Depends(get_admin)):
-    res = await db.listings.delete_one({"id": listing_id})
-    if res.deleted_count == 0:
+    ref = LISTINGS.document(listing_id)
+    if not (await ref.get()).exists:
         raise HTTPException(404, "Anuncio no encontrado")
+    await ref.delete()
     return {"ok": True}
 
 
@@ -312,7 +312,8 @@ async def upload(file: UploadFile = File(...), _: dict = Depends(get_admin)):
         raise HTTPException(400, "La imagen supera 10 MB")
     path = f"{APP_NAME}/listings/{uuid.uuid4()}.{ALLOWED_IMG[ct]}"
     result = await asyncio.to_thread(put_object, path, data, ct)
-    await db.files.insert_one({"id": str(uuid.uuid4()), "storage_path": result["path"], "original_filename": file.filename,
+    fid = str(uuid.uuid4())
+    await FILES.document(fid).set({"id": fid, "storage_path": result["path"], "original_filename": file.filename,
                                "content_type": ct, "size": result.get("size"), "is_deleted": False,
                                "created_at": datetime.now(timezone.utc).isoformat()})
     return {"url": f"/api/files/{result['path']}"}
@@ -372,30 +373,24 @@ SEED = [
 
 async def seed():
     email = os.environ["ADMIN_EMAIL"].lower()
-    if not await db.users.find_one({"email": email}):
-        await db.users.insert_one({"id": str(uuid.uuid4()), "email": email, "password_hash": hash_password(os.environ["ADMIN_PASSWORD"]),
+    if not (await USERS.document(email).get()).exists:
+        await USERS.document(email).set({"id": str(uuid.uuid4()), "email": email, "password_hash": hash_password(os.environ["ADMIN_PASSWORD"]),
                                    "name": "Administrador", "role": "admin", "created_at": datetime.now(timezone.utc).isoformat()})
-    if await db.listings.count_documents({}) == 0:
-        base = datetime.now(timezone.utc)
-        for i, s in enumerate(SEED):
-            item = Listing(**s, created_at=(base - timedelta(hours=i)).isoformat())
-            await db.listings.insert_one(item.model_dump())
+    meta = fdb.collection("meta").document("seed")
+    if not (await meta.get()).exists:
+        if not [d async for d in LISTINGS.limit(1).stream()]:
+            base = datetime.now(timezone.utc)
+            for i, s in enumerate(SEED):
+                item = Listing(**s, created_at=(base - timedelta(hours=i)).isoformat())
+                await LISTINGS.document(item.id).set(item.model_dump())
+        await meta.set({"seeded_at": datetime.now(timezone.utc).isoformat()})
 
 
 @app.on_event("startup")
 async def startup():
-    app.state.index_task = asyncio.create_task(ensure_indexes())
     await seed()
     try:
         await asyncio.to_thread(init_storage)
         logger.info("Storage initialized")
     except Exception as e:
         logger.error(f"Storage init failed: {e}")
-
-
-@app.on_event("shutdown")
-async def shutdown():
-    app.state.index_task.cancel()
-    with suppress(asyncio.CancelledError):
-        await app.state.index_task
-    client.close()
