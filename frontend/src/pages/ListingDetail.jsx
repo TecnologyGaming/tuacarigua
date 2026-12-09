@@ -15,7 +15,7 @@ const Gallery = ({ l }) => {
   return (
     <div>
       <div className="relative aspect-[16/10] rounded-2xl overflow-hidden bg-slate-100">
-        {n > 0 && <img data-testid="gallery-main-image" src={imgUrl(imgs[i])} alt={l.title} className="w-full h-full object-cover" />}
+        {n > 0 && <img data-testid="gallery-main-image" src={imgUrl(imgs[i])} alt={l.title} className="w-full h-full object-contain" />}
         <Badges l={l} />
         {n > 1 && (
           <>
@@ -30,7 +30,7 @@ const Gallery = ({ l }) => {
           {imgs.map((src, k) => (
             <button key={k} data-testid={`gallery-thumb-${k}`} onClick={() => setI(k)}
               className={`shrink-0 w-24 h-16 rounded-lg overflow-hidden border-2 transition-colors ${k === i ? "border-[#FF6A00]" : "border-transparent opacity-70"}`}>
-              <img src={imgUrl(src)} alt="" className="w-full h-full object-cover" />
+              <img src={imgUrl(src)} alt="" className="w-full h-full object-contain" />
             </button>
           ))}
         </div>

@@ -43,36 +43,34 @@ async def get_doc(ref) -> Optional[dict]:
     return snap.to_dict() if snap.exists else None
 
 # ---------- Storage ----------
-STORAGE_BASE = (os.environ.get("INTEGRATION_PROXY_URL") or "").strip() or "https://integrations.emergentagent.com"
-STORAGE_URL = STORAGE_BASE.rstrip("/") + "/objstore/api/v1/storage"
+import mimetypes
+
 APP_NAME = "tuacarigua"
-storage_key = None
+STORAGE_DIR = Path(os.environ.get("STORAGE_DIR", "/app/uploads")).resolve()
 
 
-def init_storage(force: bool = False):
-    global storage_key
-    if storage_key and not force:
-        return storage_key
-    resp = requests.post(f"{STORAGE_URL}/init", json={"emergent_key": os.environ["EMERGENT_LLM_KEY"]}, timeout=30)
-    resp.raise_for_status()
-    storage_key = resp.json()["storage_key"]
-    return storage_key
+def init_storage(force=False):
+    STORAGE_DIR.mkdir(parents=True, exist_ok=True)
 
 
-def put_object(path: str, data: bytes, content_type: str) -> dict:
-    resp = requests.put(f"{STORAGE_URL}/objects/{path}",
-                        headers={"X-Storage-Key": init_storage(), "Content-Type": content_type}, data=data, timeout=120)
-    if resp.status_code == 404:
-        resp = requests.put(f"{STORAGE_URL}/objects/{path}",
-                            headers={"X-Storage-Key": init_storage(True), "Content-Type": content_type}, data=data, timeout=120)
-    resp.raise_for_status()
-    return resp.json()
+def local_path(path):
+    target = (STORAGE_DIR / path).resolve()
+    if not target.is_relative_to(STORAGE_DIR):
+        raise ValueError("Ruta no permitida")
+    return target
 
 
-def get_object(path: str):
-    resp = requests.get(f"{STORAGE_URL}/objects/{path}", headers={"X-Storage-Key": init_storage()}, timeout=60)
-    resp.raise_for_status()
-    return resp.content, resp.headers.get("Content-Type", "application/octet-stream")
+def put_object(path, data, content_type):
+    target = local_path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(data)
+    return {"path": path, "size": len(data)}
+
+
+def get_object(path):
+    target = local_path(path)
+    ct = mimetypes.guess_type(str(target))[0]
+    return target.read_bytes(), ct or "application/octet-stream"
 
 # ---------- Auth ----------
 JWT_ALGORITHM = "HS256"
@@ -403,3 +401,110 @@ async def startup():
         logger.info("Storage initialized")
     except Exception as e:
         logger.error(f"Storage init failed: {e}")
+
+
+# ---------- Open Graph ----------
+from html import escape
+from urllib.parse import urljoin
+from fastapi.responses import HTMLResponse
+
+@app.get("/preview/{listing_id}", response_class=HTMLResponse)
+async def listing_preview(listing_id: str):
+    d = await get_doc(LISTINGS.document(listing_id))
+    if not d:
+        raise HTTPException(404, "Anuncio no encontrado")
+
+    base = "https://tuacarigua.com"
+    url = f"{base}/anuncio/{listing_id}"
+
+    currency = "$" if d.get("currency") == "USD" else "Bs."
+    price = f"{d.get('price', 0):,.2f}".rstrip("0").rstrip(".")
+    title = f"{d.get('title', '')} | {currency}{price}"
+    description = d.get("description") or "Compra y venta en Tuacarigua.com"
+
+    images = d.get("images") or []
+    image = urljoin(base + "/", images[0]) if images else base + "/og-image.jpg"
+    if images and images[0].startswith(("/api/files/", base + "/api/files/")):
+        image = f"{base}/api/social-image/{listing_id}.jpg"
+
+
+    return HTMLResponse(f"""<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<title>{escape(title)}</title>
+<meta name="description" content="{escape(description[:250])}">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="TUACARIGUA.COM">
+<meta property="og:title" content="{escape(title)}">
+<meta property="og:description" content="{escape(description[:250])}">
+<meta property="og:image" content="{escape(image)}">
+<meta property="og:url" content="{escape(url)}">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="{escape(title)}">
+<meta name="twitter:image" content="{escape(image)}">
+<link rel="canonical" href="{escape(url)}">
+</head>
+<body>
+<h1>{escape(title)}</h1>
+<img src="{escape(image)}" alt="{escape(title)}">
+<p>{escape(description)}</p>
+</body>
+</html>""")
+
+
+
+# ---------- Social Image ----------
+from PIL import Image, ImageOps
+from io import BytesIO
+
+def optimize_social_image(data):
+    with Image.open(BytesIO(data)) as original:
+        image = ImageOps.exif_transpose(original)
+        image = ImageOps.pad(
+            image.convert("RGB"),
+            (1200, 630),
+            method=Image.Resampling.LANCZOS,
+            color="#FFFFFF"
+        )
+
+        for quality in (85, 75, 65, 55, 45, 35, 25):
+            output = BytesIO()
+            image.save(output, format="JPEG",
+                       quality=quality, optimize=True)
+            if output.tell() <= 280000:
+                break
+
+        return output.getvalue()
+
+
+@app.get("/api/social-image/{listing_id}.jpg")
+async def social_image(listing_id: str):
+    d = await get_doc(LISTINGS.document(listing_id))
+
+    if not d or not d.get("images"):
+        raise HTTPException(404, "Imagen no encontrada")
+
+    source = d["images"][0]
+    prefix = "/api/files/"
+
+    if source.startswith("https://tuacarigua.com"):
+        source = source[len("https://tuacarigua.com"):]
+
+    if not source.startswith(prefix):
+        raise HTTPException(404, "Imagen no local")
+
+    path = source[len(prefix):]
+
+    try:
+        data, _ = await asyncio.to_thread(get_object, path)
+        jpg = await asyncio.to_thread(optimize_social_image, data)
+    except Exception:
+        raise HTTPException(404, "Imagen no disponible")
+
+    return Response(
+        content=jpg,
+        media_type="image/jpeg",
+        headers={"Cache-Control": "public, max-age=3600"}
+    )
+

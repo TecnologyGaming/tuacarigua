@@ -1,0 +1,44 @@
+name: tuacarigua
+
+services:
+  backend:
+    build:
+      context: ./backend
+    container_name: tuacarigua-backend
+    restart: unless-stopped
+    env_file:
+      - ./backend/.env
+    environment:
+      STORAGE_DIR: /app/uploads
+    volumes:
+      - uploads_data:/app/uploads
+    ports:
+      - "127.0.0.1:8015:8001"
+    networks:
+      - tuacarigua_private
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        REACT_APP_BACKEND_URL: ""
+    container_name: tuacarigua-frontend
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "127.0.0.1:3015:80"
+    networks:
+      - tuacarigua_private
+      - proxy_network
+
+volumes:
+  uploads_data:
+
+networks:
+  tuacarigua_private:
+    driver: bridge
+
+  proxy_network:
+    external: true
+    name: nginx-proxy-manager_default

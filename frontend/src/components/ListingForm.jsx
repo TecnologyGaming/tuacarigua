@@ -45,7 +45,7 @@ const Photos = ({ images, setImages }) => {
       <div className="mt-2 grid grid-cols-3 sm:grid-cols-5 gap-2">
         {images.map((src, k) => (
           <div key={src + k} className={`relative aspect-square rounded-lg overflow-hidden border-2 ${k === 0 ? "border-[#FF6A00]" : "border-transparent"}`}>
-            <img src={imgUrl(src)} alt="" className="w-full h-full object-cover" />
+            <img src={imgUrl(src)} alt="" className="w-full h-full object-contain" />
             <button type="button" data-testid={`photo-remove-${k}`} onClick={() => setImages(images.filter((_, j) => j !== k))} className="absolute top-1 right-1 w-6 h-6 rounded-full bg-black/60 text-white grid place-items-center"><X className="w-3 h-3" /></button>
             {k > 0 && <button type="button" data-testid={`photo-cover-${k}`} onClick={() => cover(k)} title="Usar como portada" className="absolute bottom-1 left-1 w-6 h-6 rounded-full bg-black/60 text-white grid place-items-center"><Star className="w-3 h-3" /></button>}
           </div>

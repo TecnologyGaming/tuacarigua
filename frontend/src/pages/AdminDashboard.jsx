@@ -20,7 +20,7 @@ const Stat = ({ label, value, id }) => (
 
 const Row = ({ l, onEdit, onDelete, onToggle }) => (
   <div data-testid={`admin-row-${l.id}`} className="flex flex-col md:flex-row md:items-center gap-4 bg-white rounded-2xl border border-slate-200 p-4">
-    <img src={imgUrl(l.images?.[0])} alt="" className="w-full md:w-28 h-40 md:h-20 object-cover rounded-xl bg-slate-100" />
+    <img src={imgUrl(l.images?.[0])} alt="" className="w-full md:w-28 h-40 md:h-20 object-contain rounded-xl bg-slate-100" />
     <div className="flex-1 min-w-0">
       <p className="font-display font-bold text-[#0B2A5B] truncate">{l.title}</p>
       <p className="text-xs text-slate-500">{typeLabel(l.type)} · {l.zone} · <b className="text-[#0B2A5B]">{formatPrice(l.price, l.currency)}</b></p>

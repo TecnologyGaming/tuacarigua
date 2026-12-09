@@ -33,7 +33,7 @@ export const ListingCard = ({ l, i = 0 }) => {
       className="fade-up group bg-white rounded-2xl border border-slate-200/80 overflow-hidden hover:shadow-[0_20px_40px_-20px_rgba(11,42,91,0.35)] hover:-translate-y-1 transition-[transform,box-shadow] duration-300 flex flex-col">
       <Link to={`/anuncio/${l.id}`} className="relative block aspect-[4/3] overflow-hidden bg-slate-100" data-testid={`listing-card-link-${l.id}`}>
         {l.images?.[0] && <img src={imgUrl(l.images[0])} alt={l.title} loading="lazy"
-          className={`w-full h-full object-cover group-hover:scale-105 transition-transform duration-500 ${l.sold ? "grayscale-[60%]" : ""}`} />}
+          className={`w-full h-full object-contain  transition-transform duration-500 ${l.sold ? "grayscale-[60%]" : ""}`} />}
         <Badges l={l} />
         <span className="absolute bottom-3 right-3 bg-black/60 text-white text-[11px] px-2 py-1 rounded-md inline-flex items-center gap-1">
           <Camera className="w-3 h-3" />{l.images?.length || 0}
