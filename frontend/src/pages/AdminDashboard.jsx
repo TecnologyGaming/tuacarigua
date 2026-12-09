@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
-import { useNavigate, Link } from "react-router-dom";
+import { useNavigate, Link, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Plus, Pencil, Trash2, LogOut, ExternalLink } from "lucide-react";
+import { Plus, Pencil, Trash2, LogOut, ExternalLink, LayoutList, Megaphone, MessageCircle } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -10,6 +10,14 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { api, errMsg, formatPrice, imgUrl, typeLabel } from "@/lib/api";
 import { ListingForm } from "@/components/ListingForm";
+import AdsManager from "@/components/admin/AdsManager";
+import ContactsManager from "@/components/admin/ContactsManager";
+
+const SECTIONS = [
+  { k: "publicaciones", label: "Publicaciones", Icon: LayoutList },
+  { k: "publicidad", label: "Publicidad", Icon: Megaphone },
+  { k: "contacto", label: "Contacto", Icon: MessageCircle },
+];
 
 const Stat = ({ label, value, id }) => (
   <div className="bg-white rounded-2xl border border-slate-200 p-5">
@@ -46,6 +54,8 @@ export default function AdminDashboard() {
   const [q, setQ] = useState("");
   const [editing, setEditing] = useState(null);
   const [deleting, setDeleting] = useState(null);
+  const [sp, setSp] = useSearchParams();
+  const section = SECTIONS.some((x) => x.k === sp.get("seccion")) ? sp.get("seccion") : "publicaciones";
 
   const hasToken = !!localStorage.getItem("tua_admin_token");
   useEffect(() => {
@@ -77,7 +87,20 @@ export default function AdminDashboard() {
           <Button data-testid="admin-logout" variant="ghost" onClick={logout}><LogOut className="w-4 h-4 mr-2" /> Salir</Button>
         </div>
       </header>
+      <nav className="bg-white border-b border-slate-200">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 flex gap-1 overflow-x-auto">
+          {SECTIONS.map(({ k, label, Icon }) => (
+            <button key={k} type="button" data-testid={`admin-section-${k}`} onClick={() => setSp(k === "publicaciones" ? {} : { seccion: k })}
+              className={`inline-flex items-center gap-2 px-4 py-3 text-sm font-semibold border-b-2 whitespace-nowrap transition-colors ${section === k ? "border-[#FF6A00] text-[#0B2A5B]" : "border-transparent text-slate-500 hover:text-[#0B2A5B]"}`}>
+              <Icon className="w-4 h-4" /> {label}
+            </button>
+          ))}
+        </div>
+      </nav>
       <main className="max-w-6xl mx-auto px-4 sm:px-6 py-10">
+        {section === "publicidad" && <AdsManager />}
+        {section === "contacto" && <ContactsManager />}
+        {section === "publicaciones" && <>
         <div className="flex flex-wrap items-end justify-between gap-4">
           <h1 className="text-3xl font-extrabold tracking-tight text-[#0B2A5B]">Publicaciones</h1>
           <Button data-testid="admin-new-listing" onClick={() => setEditing({})} className="rounded-full bg-[#FF6A00] hover:bg-[#E05D00] font-bold h-11 px-6"><Plus className="w-4 h-4 mr-2" /> Nueva publicación</Button>
@@ -104,6 +127,7 @@ export default function AdminDashboard() {
           {items?.length === 0 && <p data-testid="admin-empty" className="text-slate-500 py-10 text-center">No hay publicaciones.</p>}
           {items?.map((l) => <Row key={l.id} l={l} onEdit={setEditing} onDelete={setDeleting} onToggle={toggle} />)}
         </div>
+        </>}
       </main>
       <ListingForm open={!!editing} initial={editing} onClose={() => setEditing(null)} onSaved={refresh} />
       <AlertDialog open={!!deleting} onOpenChange={(o) => !o && setDeleting(null)}>

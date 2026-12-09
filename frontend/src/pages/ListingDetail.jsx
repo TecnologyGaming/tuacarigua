@@ -7,6 +7,8 @@ import { api, formatPrice, imgUrl, typeLabel, whatsappLink, CATEGORIES } from "@
 import { useConfig } from "@/hooks/useConfig";
 import { useSeo } from "@/hooks/useSeo";
 import { Badges, Specs } from "@/components/ListingCard";
+import { WhatsAppAction } from "@/components/WhatsAppAction";
+import AdSlot from "@/components/ads/AdSlot";
 
 const Gallery = ({ l }) => {
   const [i, setI] = useState(0);
@@ -55,10 +57,10 @@ const ContactCard = ({ l }) => {
       {l.sold ? (
         <div data-testid="detail-sold-notice" className="mt-6 rounded-xl bg-red-50 text-red-600 font-semibold text-center py-4">Este anuncio ya fue vendido</div>
       ) : cfg && (
-        <a href={whatsappLink(cfg.whatsapp_number, l)} target="_blank" rel="noreferrer" data-testid="detail-whatsapp-button"
+        <WhatsAppAction cfg={cfg} hrefFor={(n) => whatsappLink(n, l)} testid="detail-whatsapp-button"
           className="mt-6 flex items-center justify-center gap-2 w-full bg-[#25D366] hover:bg-[#1DA851] text-white font-bold py-4 rounded-full transition-colors">
           <MessageCircle className="w-5 h-5" /> Preguntar por WhatsApp
-        </a>
+        </WhatsAppAction>
       )}
       <button data-testid="detail-share-button" onClick={share} className="mt-3 w-full inline-flex items-center justify-center gap-2 text-sm font-semibold text-[#0B2A5B] py-3 rounded-full border border-slate-200 hover:bg-slate-50">
         <Share2 className="w-4 h-4" /> Copiar enlace del anuncio
@@ -91,6 +93,7 @@ export default function ListingDetail() {
         </div>
         <ContactCard l={l} />
       </div>
+      <AdSlot slot="fijo3" className="mt-12" />
     </div>
   );
 }

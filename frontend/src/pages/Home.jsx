@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Filters } from "@/components/Filters";
 import { ListingGrid } from "@/components/ListingCard";
 import { useListings } from "@/hooks/useConfig";
+import AdSlot from "@/components/ads/AdSlot";
 
 const HERO = "https://images.unsplash.com/photo-1580587771525-78b9dba3b914?crop=entropy&cs=srgb&fm=jpg&ixlib=rb-4.1.0&q=85&w=2000";
 
@@ -76,10 +77,13 @@ export default function Home() {
   return (
     <>
       <Hero />
+      <AdSlot slot="cintillo" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-8" />
       <Categories />
+      <AdSlot slot="fijo1" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-12" />
       <Section testid="featured-section" eyebrow="Selección especial" title="Anuncios destacados" to="/buscar">
         <ListingGrid items={featured.data} loading={featured.isLoading} />
       </Section>
+      <AdSlot slot="fijo2" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-12 md:pt-16" />
       <Section testid="recent-section" eyebrow="Lo más nuevo" title="Publicaciones recientes" to="/buscar">
         <ListingGrid items={recent.data} loading={recent.isLoading} />
       </Section>

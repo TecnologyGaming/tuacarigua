@@ -160,7 +160,8 @@ async def root():
 
 @api.get("/config")
 async def config():
-    return {"whatsapp_number": os.environ["WHATSAPP_NUMBER"]}
+    contacts = await public_contacts()
+    return {"whatsapp_number": contacts[0]["number"], "contacts": contacts}
 
 
 @api.get("/listings", response_model=List[Listing])
@@ -324,6 +325,270 @@ async def upload(file: UploadFile = File(...), _: dict = Depends(get_admin)):
                                "content_type": ct, "size": result.get("size"), "is_deleted": False,
                                "created_at": datetime.now(timezone.utc).isoformat()})
     return {"url": f"/api/files/{result['path']}"}
+
+
+# ---------- Publicidad (banners) ----------
+import re
+from io import BytesIO
+from urllib.parse import urlparse
+from PIL import Image
+from pydantic import field_validator
+
+BANNERS = fdb.collection("banners")
+SETTINGS = fdb.collection("settings")
+BannerSlot = Literal["cintillo", "fijo1", "fijo2", "fijo3"]
+BANNER_SLOTS = ("cintillo", "fijo1", "fijo2", "fijo3")
+LOCAL_FILE_PREFIX = f"/api/files/{APP_NAME}/"
+
+
+def clean_link(v: Optional[str]) -> Optional[str]:
+    if v is None:
+        return None
+    v = v.strip()
+    if not v:
+        return None
+    if len(v) > 500:
+        raise ValueError("El enlace es demasiado largo (máximo 500 caracteres)")
+    p = urlparse(v)
+    if p.scheme not in ("http", "https") or not p.netloc or "." not in p.netloc or re.search(r"\s", v):
+        raise ValueError("El enlace debe comenzar con http:// o https:// y ser una dirección válida")
+    return v
+
+
+def clean_image(v: Optional[str]) -> Optional[str]:
+    if v is None:
+        return None
+    v = v.strip()
+    if not v.startswith(LOCAL_FILE_PREFIX) or ".." in v:
+        raise ValueError("La imagen debe subirse desde el panel administrativo")
+    return v
+
+
+class BannerIn(BaseModel):
+    slot: BannerSlot
+    image: str
+    link: Optional[str] = None
+    title: str = Field("", max_length=80)
+    active: bool = True
+
+    @field_validator("link")
+    @classmethod
+    def _link(cls, v):
+        return clean_link(v)
+
+    @field_validator("image")
+    @classmethod
+    def _image(cls, v):
+        return clean_image(v)
+
+
+class BannerUpdate(BaseModel):
+    image: Optional[str] = None
+    link: Optional[str] = None
+    title: Optional[str] = Field(None, max_length=80)
+    active: Optional[bool] = None
+
+    @field_validator("link")
+    @classmethod
+    def _link(cls, v):
+        return clean_link(v)
+
+    @field_validator("image")
+    @classmethod
+    def _image(cls, v):
+        return clean_image(v)
+
+
+class BannerReorder(BaseModel):
+    slot: BannerSlot
+    ids: List[str]
+
+
+async def local_file_exists(url: str) -> bool:
+    path = url[len("/api/files/"):]
+    snaps = [s async for s in FILES.where(filter=FieldFilter("storage_path", "==", path)).limit(1).stream()]
+    return bool(snaps) and not snaps[0].to_dict().get("is_deleted")
+
+
+async def all_banners() -> list[dict]:
+    docs = [d.to_dict() async for d in BANNERS.stream()]
+    docs.sort(key=lambda d: (d.get("order", 0), d.get("created_at", "")))
+    return docs
+
+
+@api.get("/banners")
+async def public_banners():
+    out = {s: [] for s in BANNER_SLOTS}
+    try:
+        docs = await all_banners()
+    except Exception as e:
+        logger.error(f"banners read failed: {e}")
+        return out
+    for d in docs:
+        if d.get("active") and d.get("slot") in out and d.get("image"):
+            out[d["slot"]].append({"id": d["id"], "image": d["image"], "link": d.get("link"), "title": d.get("title", "")})
+    return out
+
+
+@api.get("/admin/banners")
+async def admin_banners(_: dict = Depends(get_admin)):
+    return await all_banners()
+
+
+@api.post("/admin/banners/upload")
+async def upload_banner_image(file: UploadFile = File(...), _: dict = Depends(get_admin)):
+    ct = file.content_type or ""
+    if ct not in ALLOWED_IMG:
+        raise HTTPException(400, "Formato no permitido. Usa JPG, PNG, WEBP o GIF.")
+    data = await file.read()
+    if len(data) > 10 * 1024 * 1024:
+        raise HTTPException(400, "La imagen supera 10 MB")
+    try:
+        with Image.open(BytesIO(data)) as im:
+            width, height = im.size
+            im.verify()
+    except Exception:
+        raise HTTPException(400, "El archivo no es una imagen válida")
+    path = f"{APP_NAME}/banners/{uuid.uuid4()}.{ALLOWED_IMG[ct]}"
+    result = await asyncio.to_thread(put_object, path, data, ct)
+    fid = str(uuid.uuid4())
+    await FILES.document(fid).set({"id": fid, "storage_path": result["path"], "original_filename": file.filename,
+                                   "content_type": ct, "size": result.get("size"), "is_deleted": False,
+                                   "created_at": datetime.now(timezone.utc).isoformat()})
+    return {"url": f"/api/files/{result['path']}", "width": width, "height": height}
+
+
+@api.post("/admin/banners/reorder")
+async def reorder_banners(body: BannerReorder, _: dict = Depends(get_admin)):
+    current = [d for d in await all_banners() if d.get("slot") == body.slot]
+    if sorted(body.ids) != sorted(d["id"] for d in current) or len(set(body.ids)) != len(body.ids):
+        raise HTTPException(400, "La lista de banners no coincide con el espacio publicitario")
+    now = datetime.now(timezone.utc).isoformat()
+    await asyncio.gather(*[BANNERS.document(bid).update({"order": i, "updated_at": now}) for i, bid in enumerate(body.ids)])
+    return {"ok": True}
+
+
+@api.post("/admin/banners")
+async def create_banner(body: BannerIn, _: dict = Depends(get_admin)):
+    if not await local_file_exists(body.image):
+        raise HTTPException(400, "La imagen no existe. Súbela de nuevo.")
+    same = [d for d in await all_banners() if d.get("slot") == body.slot]
+    now = datetime.now(timezone.utc).isoformat()
+    doc = {**body.model_dump(), "title": body.title.strip(), "id": str(uuid.uuid4()),
+           "order": max([d.get("order", 0) for d in same], default=-1) + 1, "created_at": now, "updated_at": now}
+    await BANNERS.document(doc["id"]).set(doc)
+    return doc
+
+
+@api.put("/admin/banners/{banner_id}")
+async def update_banner(banner_id: str, body: BannerUpdate, _: dict = Depends(get_admin)):
+    ref = BANNERS.document(banner_id)
+    if not (await ref.get()).exists:
+        raise HTTPException(404, "Banner no encontrado")
+    upd = body.model_dump(exclude_unset=True)
+    if "image" in upd:
+        if upd["image"] is None:
+            raise HTTPException(400, "La imagen es obligatoria")
+        if not await local_file_exists(upd["image"]):
+            raise HTTPException(400, "La imagen no existe. Súbela de nuevo.")
+    if "active" in upd and upd["active"] is None:
+        upd.pop("active")
+    if "title" in upd:
+        upd["title"] = (upd["title"] or "").strip()
+    upd["updated_at"] = datetime.now(timezone.utc).isoformat()
+    await ref.update(upd)
+    return await get_doc(ref)
+
+
+@api.delete("/admin/banners/{banner_id}")
+async def delete_banner(banner_id: str, _: dict = Depends(get_admin)):
+    ref = BANNERS.document(banner_id)
+    if not (await ref.get()).exists:
+        raise HTTPException(404, "Banner no encontrado")
+    await ref.delete()
+    return {"ok": True}
+
+
+# ---------- Contactos de WhatsApp ----------
+CONTACTS_DOC = SETTINGS.document("contacts")
+
+
+class ContactIn(BaseModel):
+    id: Optional[str] = None
+    name: str = Field(min_length=1, max_length=40)
+    number: str
+    active: bool = True
+    primary: bool = False
+
+    @field_validator("name")
+    @classmethod
+    def _name(cls, v):
+        v = v.strip()
+        if not v:
+            raise ValueError("El nombre es obligatorio")
+        return v
+
+    @field_validator("number")
+    @classmethod
+    def _number(cls, v):
+        n = re.sub(r"[\s\-().]", "", v or "")
+        if n.startswith("+"):
+            n = n[1:]
+        if not re.fullmatch(r"[1-9]\d{7,14}", n):
+            raise ValueError("Número inválido: escríbelo con el código de país, por ejemplo 584121234567")
+        return n
+
+
+class ContactsIn(BaseModel):
+    contacts: List[ContactIn] = Field(min_length=1, max_length=3)
+
+
+def fallback_contact() -> dict:
+    return {"id": "default", "name": "TUACARIGUA.COM", "number": os.environ["WHATSAPP_NUMBER"], "primary": True}
+
+
+async def stored_contacts() -> list[dict]:
+    d = await get_doc(CONTACTS_DOC)
+    return (d or {}).get("contacts", [])
+
+
+async def public_contacts() -> list[dict]:
+    try:
+        items = [c for c in await stored_contacts() if c.get("active") and c.get("number")]
+    except Exception as e:
+        logger.error(f"contacts read failed: {e}")
+        items = []
+    if not items:
+        return [fallback_contact()]
+    items.sort(key=lambda c: not c.get("primary"))
+    return [{"id": c["id"], "name": c["name"], "number": c["number"], "primary": bool(c.get("primary"))} for c in items]
+
+
+@api.get("/admin/contacts")
+async def admin_contacts(_: dict = Depends(get_admin)):
+    return {"contacts": await stored_contacts(), "fallback_number": os.environ["WHATSAPP_NUMBER"]}
+
+
+@api.put("/admin/contacts")
+async def save_contacts(body: ContactsIn, _: dict = Depends(get_admin)):
+    numbers = [c.number for c in body.contacts]
+    if len(set(numbers)) != len(numbers):
+        raise HTTPException(400, "Hay números de WhatsApp repetidos")
+    items = []
+    for c in body.contacts:
+        item = c.model_dump()
+        item["id"] = item["id"] or str(uuid.uuid4())
+        item["primary"] = bool(item["primary"] and item["active"])
+        items.append(item)
+    primaries = [c for c in items if c["primary"]]
+    for c in primaries[1:]:
+        c["primary"] = False
+    if not primaries:
+        first_active = next((c for c in items if c["active"]), None)
+        if first_active:
+            first_active["primary"] = True
+    await CONTACTS_DOC.set({"contacts": items, "updated_at": datetime.now(timezone.utc).isoformat()})
+    return {"contacts": items, "fallback_number": os.environ["WHATSAPP_NUMBER"]}
 
 
 app.include_router(api)

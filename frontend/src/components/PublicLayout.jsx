@@ -52,12 +52,13 @@ const Footer = () => {
         </div>
         <div className="text-sm">
           <p className="font-display font-bold text-[#FF6A00] uppercase tracking-wider text-xs">Contacto</p>
-          {data && (
-            <a href={`https://wa.me/${data.whatsapp_number}`} target="_blank" rel="noreferrer" data-testid="footer-whatsapp-link"
-              className="mt-3 inline-flex items-center gap-2 text-white/90 hover:text-white">
-              <MessageCircle className="w-4 h-4" /> +{data.whatsapp_number}
+          {data && (data.contacts?.length ? data.contacts : [{ id: "default", number: data.whatsapp_number }]).map((c, i) => (
+            <a key={c.id} href={`https://wa.me/${c.number}`} target="_blank" rel="noreferrer" data-testid={i === 0 ? "footer-whatsapp-link" : `footer-whatsapp-link-${i}`}
+              className="mt-3 flex items-center gap-2 text-white/90 hover:text-white">
+              <MessageCircle className="w-4 h-4 shrink-0" />
+              <span>{data.contacts?.length > 1 && <b className="font-semibold">{c.name}: </b>}+{c.number}</span>
             </a>
-          )}
+          ))}
         </div>
       </div>
       <div className="border-t border-white/10 text-center text-xs text-white/50 py-5">© {new Date().getFullYear()} TUACARIGUA.COM</div>

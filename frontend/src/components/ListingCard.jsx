@@ -2,6 +2,7 @@ import { Link } from "react-router-dom";
 import { MapPin, BedDouble, Bath, Ruler, Calendar, Gauge, Camera, MessageCircle } from "lucide-react";
 import { formatPrice, imgUrl, typeLabel, whatsappLink } from "@/lib/api";
 import { useConfig } from "@/hooks/useConfig";
+import { WhatsAppAction } from "@/components/WhatsAppAction";
 
 export const Badges = ({ l }) => (
   <div className="absolute top-3 left-3 flex gap-2">
@@ -49,10 +50,10 @@ export const ListingCard = ({ l, i = 0 }) => {
         <div className="mt-auto pt-3 flex items-center justify-between gap-2">
           <span data-testid={`listing-price-${l.id}`} className="font-display text-xl font-extrabold text-[#0B2A5B]">{formatPrice(l.price, l.currency)}</span>
           {cfg && !l.sold && (
-            <a href={whatsappLink(cfg.whatsapp_number, l)} target="_blank" rel="noreferrer" data-testid={`card-whatsapp-${l.id}`}
+            <WhatsAppAction cfg={cfg} hrefFor={(n) => whatsappLink(n, l)} testid={`card-whatsapp-${l.id}`}
               className="inline-flex items-center gap-1.5 bg-[#25D366] hover:bg-[#1DA851] text-white text-xs font-bold px-3 py-2 rounded-full transition-colors">
               <MessageCircle className="w-4 h-4" /> Preguntar
-            </a>
+            </WhatsAppAction>
           )}
         </div>
       </div>
